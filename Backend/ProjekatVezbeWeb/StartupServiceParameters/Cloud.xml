@@ -1,6 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <StartupServices xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://schemas.microsoft.com/2011/01/fabric">
   <Parameters>
+    <Parameter Name="AssistantService_InstanceCount" Value="-1" />
+    <Parameter Name="CatalogProjection_InstanceCount" Value="-1" />
     <Parameter Name="ReportService_InstanceCount" Value="-1" />
     <Parameter Name="PurchaseOrchestrator_PartitionCount" Value="1" />
     <Parameter Name="PurchaseOrchestrator_MinReplicaSetSize" Value="3" />

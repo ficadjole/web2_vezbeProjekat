@@ -8,9 +8,7 @@
   <Section Name="ReplicatorSecurityConfig" />
 
   <!-- Add your custom configuration sections and parameters here. -->
-  <!--
   <Section Name="MyConfigSection">
-    <Parameter Name="MyParameter" Value="Value1" />
+    <Parameter Name="sqlconnectionstring" Value="Data Source=localhost,1444;Database=LibraryDB;User ID=sa;Password=LozinkaJakaWebProjekatSifra!#;TrustServerCertificate=True;" />
   </Section>
-  -->
 </Settings>

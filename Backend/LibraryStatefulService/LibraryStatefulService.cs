@@ -1,11 +1,9 @@
-using System;
-using System.Collections.Generic;
+
 using System.Fabric;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Transactions;
 using Common;
+using LibraryStatefulService.DatabaseContext;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.ServiceFabric.Data.Collections;
 using Microsoft.ServiceFabric.Services.Communication.Runtime;
 using Microsoft.ServiceFabric.Services.Remoting.Runtime;
@@ -18,22 +16,39 @@ namespace LibraryStatefulService
     /// </summary>
     internal sealed class LibraryStatefulService : StatefulService, ILibraryService
     {
+
+        private readonly IServiceProvider _serviceProvider;
+
         public LibraryStatefulService(StatefulServiceContext context)
             : base(context)
-        { }
+        {
 
-        public async Task<Book> BookAvailableAsync(string id,int quantity)
+            var services = new ServiceCollection();
+
+            var config = context.CodePackageActivationContext.GetConfigurationPackageObject("Config").Settings;
+
+            var data = config.Sections["MyConfigSection"].Parameters["sqlconnectionstring"].Value;
+
+            services.AddDbContext<LibraryDbContext>(options =>
+            {
+                options.UseSqlServer(data);
+            });
+            _serviceProvider = services.BuildServiceProvider();
+        }
+
+        public async Task<Book> BookAvailableAsync(string id, int quantity)
         {
             var libraryDictionary = await this.StateManager.GetOrAddAsync<IReliableDictionary<string, Book>>("library");
 
-            using(var tx = this.StateManager.CreateTransaction())
+            using (var tx = this.StateManager.CreateTransaction())
             {
                 var result = await libraryDictionary.TryGetValueAsync(tx, id);
 
-                if (result.HasValue && result.Value.Quantity >= quantity) {
+                if (result.HasValue && result.Value.Quantity >= quantity)
+                {
 
                     var book = result.Value;
-                     //book.Quantity -= quantity;
+                    //book.Quantity -= quantity;
 
                     await libraryDictionary.TryUpdateAsync(tx, id, book, result.Value);
                     await tx.CommitAsync();
@@ -43,7 +58,7 @@ namespace LibraryStatefulService
                 }
                 await tx.CommitAsync();
                 return new Book();
-                
+
 
             }
         }
@@ -64,12 +79,12 @@ namespace LibraryStatefulService
         {
             var libraryDictionary = this.StateManager.GetOrAddAsync<IReliableDictionary<string, Book>>("library");
 
-            using(var tx = this.StateManager.CreateTransaction())
+            using (var tx = this.StateManager.CreateTransaction())
             {
-               await libraryDictionary.Result.AddAsync(tx, "1", new Book { Id = "1", Title = "Dekaton: Pocetak rata", Author = "Vladimir Martic",Price = 2000,Quantity = 2, Reserved =0 });
-                await libraryDictionary.Result.AddAsync(tx, "2", new Book { Id = "2", Title = "Crni obelisk", Author = "C.M. Remark", Price = 1899, Quantity = 3 , Reserved = 0});
+                await libraryDictionary.Result.AddAsync(tx, "1", new Book { Id = "1", Title = "Dekaton: Pocetak rata", Author = "Vladimir Martic", Price = 2000, Quantity = 2, Reserved = 0 });
+                await libraryDictionary.Result.AddAsync(tx, "2", new Book { Id = "2", Title = "Crni obelisk", Author = "C.M. Remark", Price = 1899, Quantity = 3, Reserved = 0 });
                 await libraryDictionary.Result.AddAsync(tx, "3", new Book { Id = "3", Title = "20000 milja pod morem", Author = "Zil Vern", Price = 1000, Quantity = 1, Reserved = 0 });
-               await tx.CommitAsync();
+                await tx.CommitAsync();
             }
         }
 
@@ -80,43 +95,144 @@ namespace LibraryStatefulService
         /// <param name="cancellationToken">Canceled when Service Fabric needs to shut down this service replica.</param>
         protected override async Task RunAsync(CancellationToken cancellationToken)
         {
+            var libraryDictionary = await this.StateManager.GetOrAddAsync<IReliableDictionary<string, Book>>("library");
             var outbox = await this.StateManager.GetOrAddAsync<IReliableQueue<SaleConfirmed>>("outbox");
 
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
+            var sqlQueue = await this.StateManager.GetOrAddAsync<IReliableQueue<Book>>("sqlQueue");
 
+            await HydrateLibraryDictionaryAsync(libraryDictionary, cancellationToken);
+
+            await Task.WhenAll(
+                    ProcessOutboxQueueAsync(outbox, cancellationToken),
+                    ProcessSqlQueueAsync(sqlQueue, cancellationToken)
+                );
+        }
+        private async Task HydrateLibraryDictionaryAsync(
+            IReliableDictionary<string, Book> libraryDictionary,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                using (var tx = this.StateManager.CreateTransaction())
+                {
+                    var count = await libraryDictionary.GetCountAsync(tx);
+                    if (count > 0)
+                    {
+                        ServiceEventSource.Current.Message($"Library dictionary already hydrated with {count} items.");
+                        return;
+                    }
+
+                    using (var scope = _serviceProvider.CreateScope())
+                    {
+                        var dbContext = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                        var books = await dbContext.Books.AsNoTracking().ToListAsync(cancellationToken);
+
+                        foreach (var book in books)
+                        {
+                            await libraryDictionary.AddOrUpdateAsync(
+                                tx,
+                                book.Id.ToString(),
+                                book,
+                                (key, oldValue) => book
+                            );
+                        }
+
+                        await tx.CommitAsync();
+                        ServiceEventSource.Current.Message($"Hydrated library dictionary with {books.Count} books from SQL database.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ServiceEventSource.Current.Message($"Error hydrating library dictionary: {ex.Message}");
+                throw;
+            }
+        }
+        private async Task ProcessOutboxQueueAsync(IReliableQueue<SaleConfirmed> outbox, CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
                 try
                 {
                     using (var tx = this.StateManager.CreateTransaction())
                     {
+                        var peekResult = await outbox.TryPeekAsync(tx);
 
-
-                        if (outbox != null)
+                        if (peekResult.HasValue)
                         {
+                            var saleConfirmed = peekResult.Value;
 
-                            var peekResult = await outbox.TryPeekAsync(tx);
+                            ServiceEventSource.Current.Message($"Sale confirmed: {saleConfirmed.BookId}, Price: {saleConfirmed.Price}, Timestamp: {saleConfirmed.OccurredAt}");
 
-                            if (peekResult.HasValue)
+                            var dequeueResult = await outbox.TryDequeueAsync(tx);
+
+                            if (dequeueResult.HasValue)
                             {
-                                var saleConfirmed = peekResult.Value;
-
-                                ServiceEventSource.Current.Message($"Sale confirmed: {saleConfirmed.BookId}, Price: {saleConfirmed.Price}, Timestamp: {saleConfirmed.OccurredAt}");
-
-                                var dequeueResult = await outbox.TryDequeueAsync(tx);
-
-                                if (dequeueResult.HasValue)
-                                    await tx.CommitAsync();
-
+                                await tx.CommitAsync();
                             }
-
                         }
-
                     }
                 }
-                catch(Exception ex)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    ServiceEventSource.Current.Message($"Error in RunAsync: {ex.Message}");
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    ServiceEventSource.Current.Message($"Error in ProcessOutboxQueueAsync: {ex.Message}");
+                }
+
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+            }
+        }
+
+        private async Task ProcessSqlQueueAsync(IReliableQueue<Book> sqlQueue, CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    using (var tx = this.StateManager.CreateTransaction())
+                    {
+                        var peekResult = await sqlQueue.TryPeekAsync(tx);
+
+                        if (peekResult.HasValue)
+                        {
+                            var book = peekResult.Value;
+
+                            using (var scope = _serviceProvider.CreateScope())
+                            {
+                                var dbContext = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+
+                                var existingBook = await dbContext.Books.FindAsync(new object[] { book.Id }, cancellationToken);
+                                if (existingBook == null)
+                                {
+                                    await dbContext.Books.AddAsync(book, cancellationToken);
+                                }
+                                else
+                                {
+                                    dbContext.Entry(existingBook).CurrentValues.SetValues(book);
+                                }
+
+                                await dbContext.SaveChangesAsync(cancellationToken);
+                            }
+
+                            // Tek kada upis u SQL uspe, skida se poruka iz ReliableQueue i komituje SF transakcija
+                            var dequeueResult = await sqlQueue.TryDequeueAsync(tx);
+                            if (dequeueResult.HasValue)
+                            {
+                                await tx.CommitAsync();
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    ServiceEventSource.Current.Message($"Error in ProcessSqlQueueAsync: {ex.Message}");
                 }
 
                 await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
@@ -135,11 +251,24 @@ namespace LibraryStatefulService
 
         public async Task<bool> AddBook(Book book)
         {
-            var libraryDictionary = this.StateManager.GetOrAddAsync<IReliableDictionary<string, Book>>("library");
+            var libraryDictionary = await this.StateManager.GetOrAddAsync<IReliableDictionary<string, Book>>("library");
+            var sqlQueue = await this.StateManager.GetOrAddAsync<IReliableQueue<Book>>("sqlQueue");
 
             using (var tx = this.StateManager.CreateTransaction())
             {
-                var result = await libraryDictionary.Result.TryAddAsync(tx, book.Id, book);
+
+                var resultExisting = await libraryDictionary.TryGetValueAsync(tx, book.Id);
+
+                if (resultExisting.HasValue)
+                {
+                    throw new BookAlreadyExistsException($"Book with ID: {book.Id} already exists");
+                }
+
+
+                var result = await libraryDictionary.TryAddAsync(tx, book.Id, book);
+
+                await sqlQueue.EnqueueAsync(tx, book);
+
                 await tx.CommitAsync();
                 return result;
             }
@@ -260,7 +389,7 @@ namespace LibraryStatefulService
             var books = await this.StateManager.GetOrAddAsync<IReliableDictionary<string, Book>>("library");
             var outbox = await this.StateManager.GetOrAddAsync<IReliableQueue<SaleConfirmed>>("outbox");
 
-            using(var tx = this.StateManager.CreateTransaction())
+            using (var tx = this.StateManager.CreateTransaction())
             {
                 var reservationResult = await reservations.TryGetValueAsync(tx, txId, LockMode.Update);
 
@@ -269,7 +398,7 @@ namespace LibraryStatefulService
 
                 var bookResult = await books.TryGetValueAsync(tx, reservationResult.Value.BookId, LockMode.Update);
 
-                await books.SetAsync(tx,reservationResult.Value.BookId, bookResult.Value with { Reserved = bookResult.Value.Reserved - reservationResult.Value.Quantity });
+                await books.SetAsync(tx, reservationResult.Value.BookId, bookResult.Value with { Reserved = bookResult.Value.Reserved - reservationResult.Value.Quantity });
 
                 await reservations.SetAsync(tx, txId, reservationResult.Value with { Status = ReservationStatus.Confirmed });
 
@@ -285,13 +414,13 @@ namespace LibraryStatefulService
             var books = await this.StateManager.GetOrAddAsync<IReliableDictionary<string, Book>>("library");
             var reservations = await this.StateManager.GetOrAddAsync<IReliableDictionary<Guid, Reservation>>("reservations");
 
-            using(var tx = StateManager.CreateTransaction())
+            using (var tx = StateManager.CreateTransaction())
             {
                 var reservationResult = await reservations.TryGetValueAsync(tx, txId);
 
                 if (!reservationResult.HasValue)
                 {
-                    await reservations.TryAddAsync(tx,txId, new Reservation(txId,"",0,0,ReservationStatus.Released));
+                    await reservations.TryAddAsync(tx, txId, new Reservation(txId, "", 0, 0, ReservationStatus.Released));
                 }
                 else if (reservationResult.Value.Status == ReservationStatus.Reserved)
                 {
@@ -301,9 +430,10 @@ namespace LibraryStatefulService
                     if (!bookResult.HasValue)
                         throw new BookNotFoundException($"Book with ID: {reservationResult.Value.BookId} not found");
 
-                    await books.SetAsync(tx, bookResult.Value.Id, bookResult.Value with { 
-                        Quantity = bookResult.Value.Quantity + reservationResult.Value.Quantity, 
-                        Reserved = bookResult.Value.Reserved - reservationResult.Value.Quantity 
+                    await books.SetAsync(tx, bookResult.Value.Id, bookResult.Value with
+                    {
+                        Quantity = bookResult.Value.Quantity + reservationResult.Value.Quantity,
+                        Reserved = bookResult.Value.Reserved - reservationResult.Value.Quantity
                     });
 
                     await reservations.SetAsync(tx, txId, reservationResult.Value with { Status = ReservationStatus.Released });

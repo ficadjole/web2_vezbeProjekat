@@ -36,7 +36,9 @@
     <Content Include="packages.config" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\AssistantService\AssistantService.csproj" />
     <ProjectReference Include="..\BankStatefulService\BankStatefulService.csproj" />
+    <ProjectReference Include="..\CatalogProjection\CatalogProjection.csproj" />
     <ProjectReference Include="..\LibraryStatefulService\LibraryStatefulService.csproj" />
     <ProjectReference Include="..\MailingStatefulService\MailingStatefulService.csproj" />
     <ProjectReference Include="..\PurchaseOrchestrator\PurchaseOrchestrator.csproj" />

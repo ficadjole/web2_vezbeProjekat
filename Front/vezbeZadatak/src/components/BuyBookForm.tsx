@@ -6,6 +6,7 @@ import UserDropDownList from "./UserDropDownList";
 import BookDropDownList from "./BookDropDownList";
 import { Users } from "../data/usersList";
 import { Books } from "../data/booksList";
+import { LibraryAssistantChat } from "./LibraryAssistantChat";
 
 export default function BuyBookForm() {
   const [buyBookFormData, setBuyBookFormData] = useState({
@@ -101,52 +102,58 @@ export default function BuyBookForm() {
   };
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="bg-slate-800 text-white w-full max-w-md p-6 rounded-xl shadow-lg space-y-4 mx-auto"
-    >
-      <h2 className="text-xl font-bold text-center mb-2 text-blue-400">
-        Naručivanje knjige
-      </h2>
-
-      {message && (
-        <div
-          className={`p-3 rounded-lg text-sm font-medium text-center transition-all ${
-            message.type === "success"
-              ? "bg-emerald-900/80 border border-emerald-500 text-emerald-200"
-              : "bg-rose-900/80 border border-rose-500 text-rose-200"
-          }`}
-        >
-          {message.text}
-        </div>
-      )}
-
-      <div className="space-y-4">
-        <BookDropDownList
-          selectedBookId={buyBookFormData.bookId}
-          setSelectedBookId={handleBookChange}
-        />
-
-        <UserDropDownList
-          selectedValue={buyBookFormData.userId}
-          setSelectedValue={handleUserChange}
-        />
-
-        <div>
-          <label className="block text-sm font-medium mb-1">Količina</label>
-          <Counter
-            count={buyBookFormData.quantity}
-            onCountChange={handleQuantityChange}
-          />
-        </div>
-      </div>
-
-      <button
-        type="submit"
-        className="w-full mt-6 bg-blue-600 hover:bg-blue-500 transition-colors p-2.5 rounded-lg font-bold shadow-md cursor-pointer"
+    <>
+      {" "}
+      <form
+        onSubmit={handleSubmit}
+        className="bg-slate-800 text-white w-full max-w-md p-6 rounded-xl shadow-lg space-y-4 mx-auto"
       >
-        POTVRDI KUPOVINU
-      </button>
-    </form>
+        <h2 className="text-xl font-bold text-center mb-2 text-blue-400">
+          Naručivanje knjige
+        </h2>
+
+        {message && (
+          <div
+            className={`p-3 rounded-lg text-sm font-medium text-center transition-all ${
+              message.type === "success"
+                ? "bg-emerald-900/80 border border-emerald-500 text-emerald-200"
+                : "bg-rose-900/80 border border-rose-500 text-rose-200"
+            }`}
+          >
+            {message.text}
+          </div>
+        )}
+
+        <div className="space-y-4">
+          <BookDropDownList
+            selectedBookId={buyBookFormData.bookId}
+            setSelectedBookId={handleBookChange}
+          />
+
+          <UserDropDownList
+            selectedValue={buyBookFormData.userId}
+            setSelectedValue={handleUserChange}
+          />
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Količina</label>
+            <Counter
+              count={buyBookFormData.quantity}
+              onCountChange={handleQuantityChange}
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          className="w-full mt-6 bg-blue-600 hover:bg-blue-500 transition-colors p-2.5 rounded-lg font-bold shadow-md cursor-pointer"
+        >
+          POTVRDI KUPOVINU
+        </button>
+      </form>
+      <div className="fixed bottom-5 right-5 z-50">
+        <LibraryAssistantChat />
+      </div>
+    </>
   );
 }

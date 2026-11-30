@@ -1,6 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <StartupServicesManifest xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://schemas.microsoft.com/2011/01/fabric">
   <Parameters>
+    <Parameter Name="AssistantService_InstanceCount" DefaultValue="-1" />
+    <Parameter Name="CatalogProjection_InstanceCount" DefaultValue="-1" />
     <Parameter Name="ReportService_InstanceCount" DefaultValue="-1" />
     <Parameter Name="PurchaseOrchestrator_MinReplicaSetSize" DefaultValue="3" />
     <Parameter Name="PurchaseOrchestrator_PartitionCount" DefaultValue="4" />
@@ -23,6 +25,16 @@
          ServiceFabric PowerShell module.
 
          The attribute ServiceTypeName below must match the name defined in the imported ServiceManifest.xml file. -->
+    <Service Name="AssistantService" ServicePackageActivationMode="ExclusiveProcess">
+      <StatelessService ServiceTypeName="AssistantServiceType" InstanceCount="[AssistantService_InstanceCount]">
+        <SingletonPartition />
+      </StatelessService>
+    </Service>
+    <Service Name="CatalogProjection" ServicePackageActivationMode="ExclusiveProcess">
+      <StatelessService ServiceTypeName="CatalogProjectionType" InstanceCount="[CatalogProjection_InstanceCount]">
+        <SingletonPartition />
+      </StatelessService>
+    </Service>
     <Service Name="ReportService" ServicePackageActivationMode="ExclusiveProcess">
       <StatelessService ServiceTypeName="ReportServiceType" InstanceCount="[ReportService_InstanceCount]">
         <SingletonPartition />
